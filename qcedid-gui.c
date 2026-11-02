@@ -34,7 +34,9 @@ enum {
 #define WM_APP_RECHECK (WM_APP + 1)
 #define TIMER_RELOAD 1
 
-static const int bpc_values[] = { 0, 6, 8, 10, 12 };
+// Colour depth choices: 0 is automatic, BPC_AS_DECLARED keeps the EDID's own declaration.
+#define BPC_AS_DECLARED -1
+static const int bpc_values[] = { 0, BPC_AS_DECLARED, 6, 8, 10, 12 };
 
 // What the simple view offers for the selected monitor.
 typedef enum {
@@ -76,10 +78,31 @@ static struct {
 
 static int px(int v) { return MulDiv(v, (int)g.dpi, 96); }
 
+// Bits per colour the selected depth gives the driver's bandwidth check.
 static int current_bpc(void)
 {
     int sel = (int)SendMessageW(g.bpc, CB_GETCURSEL, 0, 0);
-    return table_effective_bpc(&g.table, sel > 0 ? bpc_values[sel] : 0);
+    int v = sel > 0 ? bpc_values[sel] : 0;
+    if (v == BPC_AS_DECLARED)
+        return g.table.declared_bpc ? g.table.declared_bpc : 8;
+    return table_effective_bpc(&g.table, v);
+}
+
+// Bits per colour to declare in the override, or 0 to leave the declaration unchanged.
+static int override_bpc(void)
+{
+    int sel = (int)SendMessageW(g.bpc, CB_GETCURSEL, 0, 0);
+    return sel > 0 && bpc_values[sel] == BPC_AS_DECLARED ? 0 : current_bpc();
+}
+
+// Adapter of the selected monitor, or of the displays when an EDID file is selected.
+static int target_adapter(LUID *out)
+{
+    if (g.source >= 0) {
+        *out = g.monitors[g.source].adapter;
+        return 1;
+    }
+    return display_adapter(out);
 }
 
 static void set_text(HWND w, const WCHAR *fmt, ...)
@@ -322,10 +345,9 @@ static void fill_list(void)
 
 static void update_buttons(void)
 {
-    int monitor = g.source >= 0 && g.have_edid;
-    EnableWindow(g.apply, monitor);
-    EnableWindow(g.clear, g.source >= 0);
-    EnableWindow(g.display_id, g.source >= 0);
+    EnableWindow(g.apply, g.have_edid);
+    EnableWindow(g.clear, TRUE);
+    EnableWindow(g.display_id, TRUE);
     EnableWindow(g.save, g.have_edid);
     EnableWindow(g.auto_trim, g.have_edid);
     EnableWindow(g.reset, g.have_edid);
@@ -352,7 +374,8 @@ static void load_source(void)
         if (!g.have_edid)
             error_box();
     }
-    SendMessageW(g.bpc, CB_SETCURSEL, 0, 0);
+    // A monitor's EDID gets the automatic depth; a file the user brings stays as declared.
+    SendMessageW(g.bpc, CB_SETCURSEL, g.source >= 0 ? 0 : 1, 0);
     if (g.have_edid) {
         table_from_edid(&g.orig, &g.table);
         if (g.from_cache) {
@@ -423,23 +446,30 @@ static int confirm_driver(void)
     return MessageBoxW(g.wnd, msg, L"qcedid", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES;
 }
 
-// Saves the original EDID, writes the override built from t and loads it for display id,
-// or for all external outputs when id is 0.
+// Writes the override built from t and loads it for display id, or for all external
+// outputs when id is 0. For a monitor, its original EDID is saved first; an EDID file is
+// checked for a valid header and checksums.
 static int load_override(const ModeTable *t, int bpc, UINT id)
 {
-    Monitor *m = &g.monitors[g.source];
     if (g.orig.blocks > MAX_BLOCKS) {
-        MessageBoxW(g.wnd, L"This monitor's EDID has more than 4 blocks, which the driver's override does not "
-                           L"support.", L"qcedid", MB_ICONERROR);
+        MessageBoxW(g.wnd, L"This EDID has more than 4 blocks, which the driver's override does not support.",
+                    L"qcedid", MB_ICONERROR);
         return 0;
     }
-    if (!g.from_cache && !save_original(m, &g.orig)) {
+    if (g.source >= 0 && !g.from_cache && !save_original(&g.monitors[g.source], &g.orig)) {
         error_box();
         return 0;
     }
+    if (g.source < 0 && !edid_valid(&g.orig)) {
+        WCHAR msg[512];
+        swprintf(msg, 512, L"%hs\n\nLoad it anyway?", core_error());
+        if (MessageBoxW(g.wnd, msg, L"qcedid", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            return 0;
+    }
     Edid e;
+    LUID adapter;
     edid_build(&g.orig, t, bpc, &e);
-    if (!write_override_xml(&e) || set_override(m->adapter, id, 1, NULL) != 0) {
+    if (!write_override_xml(&e) || !target_adapter(&adapter) || set_override(adapter, id, 1, NULL) != 0) {
         error_box();
         return 0;
     }
@@ -500,7 +530,7 @@ static void on_save(void)
     if (!GetSaveFileNameW(&ofn))
         return;
     Edid e;
-    edid_build(&g.orig, &g.table, current_bpc(), &e);
+    edid_build(&g.orig, &g.table, override_bpc(), &e);
     if (!edid_write_file(path, &e))
         error_box();
 }
@@ -533,10 +563,12 @@ static void on_apply(void)
         MessageBoxW(g.wnd, L"Some DisplayID modes are still past the 32-mode limit. Apply anyway?", L"qcedid",
                     MB_ICONWARNING | MB_YESNO) != IDYES)
         return;
-    if (!load_override(&g.table, current_bpc(), (UINT)id))
+    if (!load_override(&g.table, override_bpc(), (UINT)id))
         return;
-    g.pending = PENDING_FIX;
-    evaluate_simple();
+    if (g.source >= 0) {
+        g.pending = PENDING_FIX;
+        evaluate_simple();
+    }
     MessageBoxW(g.wnd,
                 L"The override is loaded. Unplug the monitor and plug it back in, then choose the refresh rate in "
                 L"Settings > Display > Advanced display.\n\nThe override lasts until the next reboot.",
@@ -545,16 +577,18 @@ static void on_apply(void)
 
 static void on_clear(void)
 {
-    Monitor *m = &g.monitors[g.source];
+    LUID adapter;
     int id = selected_display_id();
     if (id < 0)
         return;
-    if (set_override(m->adapter, (UINT)id, 0, NULL) != 0) {
+    if (!target_adapter(&adapter) || set_override(adapter, (UINT)id, 0, NULL) != 0) {
         error_box();
         return;
     }
-    g.pending = PENDING_UNDO;
-    evaluate_simple();
+    if (g.source >= 0) {
+        g.pending = PENDING_UNDO;
+        evaluate_simple();
+    }
     MessageBoxW(g.wnd, L"The override is cleared. Unplug the monitor and plug it back in.", L"qcedid",
                 MB_ICONINFORMATION);
 }
@@ -707,8 +741,8 @@ static void create_controls(void)
     }
     g.bpc_label = control(WC_STATICW, L"Colour depth:", 0, 0);
     g.bpc = control(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_BPC);
-    static const WCHAR *bpcs[] = { L"Auto", L"6-bit", L"8-bit", L"10-bit", L"12-bit" };
-    for (int i = 0; i < 5; i++)
+    static const WCHAR *bpcs[] = { L"Auto", L"As declared", L"6-bit", L"8-bit", L"10-bit", L"12-bit" };
+    for (int i = 0; i < 6; i++)
         SendMessageW(g.bpc, CB_ADDSTRING, 0, (LPARAM)bpcs[i]);
     SendMessageW(g.bpc, CB_SETCURSEL, 0, 0);
     g.id_label = control(WC_STATICW, L"Display id (empty = all):", 0, 0);

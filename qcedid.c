@@ -14,6 +14,8 @@ static void usage(void)
            "      --margin N       mode list slots to keep free after DisplayID (default: 4)\n"
            "      --display-id N   only this driver display id (default: all external outputs)\n"
            "      --force          allow untested drivers / EDIDs without DisplayID\n"
+           "  qcedid load <edid.bin> [--display-id N] [--force]\n"
+           "                                    load your own EDID file unchanged as the override\n"
            "  qcedid clear [--display-id N]     remove the override\n"
            "  qcedid analyze <edid.bin> [--bpc N] [--margin N] [--out file]\n"
            "                                    show the mode table and what apply would change\n\n"
@@ -245,18 +247,49 @@ static int cmd_clear(int argc, wchar_t **argv)
 {
     if (!check_driver(has_flag(argc, argv, L"--force")))
         return 1;
-    Monitor mons[8];
-    if (!list_monitors(mons, 8)) {
-        fprintf(stderr, "No external monitor connected to find the display adapter; connect one and retry.\n");
-        return 1;
-    }
+    LUID adapter;
     const wchar_t *idv = opt_value(argc, argv, L"--display-id");
     int outputs;
-    if (set_override(mons[0].adapter, idv ? (UINT)_wtoi(idv) : 0, 0, &outputs) != 0) {
+    if (!display_adapter(&adapter) || set_override(adapter, idv ? (UINT)_wtoi(idv) : 0, 0, &outputs) != 0) {
         fprintf(stderr, "%s\n", core_error());
         return 1;
     }
     printf("Cleared the override on %d output%s. Replug the monitor.\n", outputs, outputs == 1 ? "" : "s");
+    return 0;
+}
+
+static int cmd_load(int argc, wchar_t **argv)
+{
+    const wchar_t *path = positional(argc, argv);
+    if (!path) {
+        usage();
+        return 2;
+    }
+    int force = has_flag(argc, argv, L"--force");
+    if (!check_driver(force))
+        return 1;
+    Edid e;
+    if (!edid_read_file(path, &e)) {
+        fprintf(stderr, "%s\n", core_error());
+        return 1;
+    }
+    if (!edid_valid(&e)) {
+        if (!force) {
+            fprintf(stderr, "%s Use --force to load it anyway.\n", core_error());
+            return 1;
+        }
+        printf("Warning: %s Loading it anyway because of --force.\n", core_error());
+    }
+    LUID adapter;
+    const wchar_t *idv = opt_value(argc, argv, L"--display-id");
+    int outputs;
+    if (!write_override_xml(&e) || !display_adapter(&adapter) ||
+        set_override(adapter, idv ? (UINT)_wtoi(idv) : 0, 1, &outputs) != 0) {
+        fprintf(stderr, "%s\n", core_error());
+        return 1;
+    }
+    printf("Loaded %ls on %d output%s. Unplug and replug the monitor.\n"
+           "It lasts until reboot; run qcedid clear to remove it.\n", path, outputs, outputs == 1 ? "" : "s");
     return 0;
 }
 
@@ -310,6 +343,8 @@ int wmain(int argc, wchar_t **argv)
         return cmd_clear(argc - 2, argv + 2);
     if (!wcscmp(argv[1], L"analyze"))
         return cmd_analyze(argc - 2, argv + 2);
+    if (!wcscmp(argv[1], L"load"))
+        return cmd_load(argc - 2, argv + 2);
     usage();
     return 2;
 }

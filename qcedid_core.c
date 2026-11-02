@@ -10,8 +10,8 @@
 
 // Driver versions whose escape layout, override file format and mode list limit were
 // checked against the disassembly.
-static const char *const tested_versions[] = { "31.0.152.1", "31.0.170.0" };
-const char *const tested_driver_version = "31.0.152.1 and 31.0.170.0";
+static const char *const tested_versions[] = { "31.0.152.1", "31.0.170.0", "31.0.178.0" };
+const char *const tested_driver_version = "31.0.152.1, 31.0.170.0 and 31.0.178.0";
 
 static char g_error[512];
 
@@ -659,9 +659,53 @@ int edid_write_file(const WCHAR *path, const Edid *e)
     return 1;
 }
 
+int edid_valid(const Edid *e)
+{
+    static const BYTE header[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
+    if (e->blocks < 1 || memcmp(e->b, header, 8)) {
+        set_error("The file does not start with an EDID header.");
+        return 0;
+    }
+    if (e->b[126] + 1 != e->blocks) {
+        set_error("The EDID declares %d extension blocks but the file has %d.", e->b[126], e->blocks - 1);
+        return 0;
+    }
+    for (int k = 0; k < e->blocks; k++) {
+        BYTE sum = 0;
+        for (int i = 0; i < 128; i++)
+            sum += e->b[k * 128 + i];
+        if (sum) {
+            set_error("EDID block %d has a wrong checksum.", k);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 // ---------------------------------------------------------------------------
 // Monitors and the original EDID cache
 // ---------------------------------------------------------------------------
+
+int display_adapter(LUID *out)
+{
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ALL_PATHS, &np, &nm) != ERROR_SUCCESS || !np)
+        return 0;
+    DISPLAYCONFIG_PATH_INFO *paths = calloc(np, sizeof *paths);
+    DISPLAYCONFIG_MODE_INFO *modes = calloc(nm, sizeof *modes);
+    int found = 0;
+    if (QueryDisplayConfig(QDC_ALL_PATHS, &np, paths, &nm, modes, NULL) == ERROR_SUCCESS)
+        for (UINT32 i = 0; i < np && !found; i++)
+            if (paths[i].targetInfo.targetAvailable) {
+                *out = paths[i].targetInfo.adapterId;
+                found = 1;
+            }
+    free(paths);
+    free(modes);
+    if (!found)
+        set_error("No display adapter with a connected display was found.");
+    return found;
+}
 
 static int read_registry_edid(const WCHAR *instance, Edid *e)
 {

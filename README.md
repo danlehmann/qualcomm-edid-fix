@@ -66,10 +66,25 @@ driver adds them, with the slot each one takes:
 - **Grey**: removed, or a duplicate of an earlier mode (no slot).
 
 Untick modes to remove them, or press **Auto trim**. **Colour depth** sets the bits per
-colour the override declares. **Apply** and **Clear override** load and remove the
-override; the display id field limits them to one driver output (empty means all external
-outputs). **Save EDID...** writes the trimmed EDID to a file, and **Open EDID file...**
-(or `qcedid-gui.exe edid.bin`) analyses a raw EDID dump without a monitor connected.
+colour the override declares (**As declared** leaves it unchanged). **Apply** and **Clear
+override** load and remove the override; the display id field limits them to one driver
+output (empty means all external outputs). **Save EDID...** writes the trimmed EDID to a
+file.
+
+### Using your own EDID
+
+**Open EDID file...** (or `qcedid-gui.exe edid.bin`) loads a raw binary EDID of up to 4
+blocks, for example one made with CRU or a dump from another computer. It shows the same
+mode table, and **Apply** loads it as the override exactly as it is (colour depth defaults
+to **As declared**, nothing is removed unless you untick it). No monitor needs to be
+connected; replug the monitor afterwards. From the command line:
+
+```
+qcedid load edid.bin [--display-id N]
+```
+
+The file is checked for a valid EDID header and checksums first (`--force` loads it
+anyway).
 
 ### qcedid
 
@@ -111,7 +126,7 @@ display, to confirm what the driver is actually sending.
 
 ## Limitations
 
-- Tested on a Surface Pro 11 with drivers 31.0.152.1 and 31.0.170.0 and a Philips
+- Tested on a Surface Pro 11 with drivers 31.0.152.1, 31.0.170.0 and 31.0.178.0 and a Philips
   329M1RV: 4K @ 120 Hz over USB-C, including HDR at 10-bit. Other driver versions ask
   for confirmation (UI) or `--force` (command line), since the driver interface may
   change. Reports from other devices and monitors are welcome; please include the

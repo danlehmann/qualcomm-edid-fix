@@ -3,10 +3,16 @@
 Reverse engineered from `qcdxkm8380.sys` 31.0.152.1 (ARM64). Addresses are virtual
 addresses with the default image base 0x140000000.
 
-31.0.170.0 has the same escape code, buffer size and offsets, command layout, override
-file format, display state offsets and 32-entry mode list; only addresses moved (escape
-size check 0x14046e6b0, dispatcher 0x14010f378, `0x106` sub-command 2 at 0x140111854,
-add-mode 0x140159750).
+31.0.170.0 and 31.0.178.0 have the same escape code, buffer size and offsets, command
+layout, override file format, display state offsets and 32-entry mode list; only
+addresses moved:
+
+| | 31.0.170.0 | 31.0.178.0 |
+|---|---|---|
+| Escape size check | 0x14046e6b0 | 0x1404756b0 |
+| Dispatcher | 0x14010f378 | 0x14010f498 |
+| `0x106` sub-command 2 | 0x140111854 | 0x140111830 |
+| Add-mode | 0x140159750 | 0x1401596b0 |
 
 ## Mode list limit
 

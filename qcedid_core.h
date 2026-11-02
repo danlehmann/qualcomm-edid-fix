@@ -83,6 +83,9 @@ const char *row_status_name(const Row *r);
 
 int edid_read_file(const WCHAR *path, Edid *e);
 int edid_write_file(const WCHAR *path, const Edid *e);
+// Checks the EDID header and every block checksum. Returns 1 if valid; otherwise sets the
+// error text and returns 0.
+int edid_valid(const Edid *e);
 
 typedef struct {
     LUID adapter;
@@ -94,6 +97,9 @@ typedef struct {
 } Monitor;
 
 int list_monitors(Monitor *mons, int max);
+// LUID of the display adapter driving the displays (including the internal panel).
+// Returns 0 if no display is connected.
+int display_adapter(LUID *out);
 // The monitor's unmodified EDID. from_cache is set when the current EDID is an
 // active override and the original came from the cache.
 void original_edid(const Monitor *m, Edid *out, int *from_cache);
